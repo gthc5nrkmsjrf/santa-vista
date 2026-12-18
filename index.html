@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Santa Vista — Open World Prototype</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Oswald:wght@500;700&family=Barlow+Condensed:wght@500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+</head>
+<body>
+<canvas id="gl"></canvas>
+
+<section id="title">
+  <div class="title-inner">
+    <p class="kicker">Open World Prototype</p>
+    <h1>SANTA<br>VISTA</h1>
+    <button id="start">Press to start</button>
+    <div class="controls-grid">
+      <div><b>W A S D</b> move / drive</div><div><b>Shift</b> sprint</div>
+      <div><b>Space</b> jump / handbrake</div><div><b>F</b> enter / exit vehicle</div>
+      <div><b>Click</b> fire at cursor</div><div><b>Right-drag</b> / <b>← →</b> camera</div>
+      <div><b>Hold Tab</b> weapon wheel</div><div><b>Hold Q</b> switch character</div>
+      <div><b>R</b> radio · <b>H</b> horn</div><div><b>Z</b> special ability</div>
+      <div><b>Esc</b> pause · map · settings</div><div><b>1–6</b> weapons</div>
+    </div>
+    <p class="fine">Original city, characters and vehicles. Browser-based tribute to the open-world crime genre.</p>
+  </div>
+</section>
+
+<section id="loading" class="hidden">
+  <video id="loadvid" playsinline preload="auto" src="assets/loading.mp4"></video>
+  <div class="ld-shade"></div>
+  <div class="ld-ui">
+    <div id="ldtext">Loading</div>
+    <div class="ld-bar"><i id="ldfill"></i></div>
+    <div id="ldhint"></div>
+  </div>
+</section>
+
+<div id="hud" class="hidden">
+  <div id="notify"></div>
+  <div id="tr">
+    <div id="clock">12:00</div>
+    <div id="money">$0</div>
+    <div id="wanted"><span>★</span><span>★</span><span>★</span><span>★</span><span>★</span></div>
+    <div id="weapon"><canvas id="wicon" width="120" height="56"></canvas><div><div id="wname">Fists</div><div id="ammo">—</div></div></div>
+  </div>
+  <div id="radarwrap">
+    <div id="street">—</div>
+    <div id="radar"><canvas id="minimap" width="520" height="368"></canvas></div>
+    <div id="bars"><div class="bar hp"><i id="hp"></i></div><div class="bar ar"><i id="ar"></i></div></div>
+    <div class="bar sp"><i id="sp"></i></div>
+  </div>
+  <div id="prompt"></div>
+  <div id="vname"></div>
+  <div id="area"></div>
+  <div id="speedo"></div>
+  <div id="radio"></div>
+  <div id="cross"></div>
+  <div id="subtitle"></div>
+</div>
+
+<div id="wheel-char" class="wheel hidden"></div>
+<div id="wheel-weapon" class="wheel hidden"></div>
+<div id="clouds"></div>
+<div id="wasted" class="hidden"><span id="wtext">WASTED</span></div>
+
+<section id="pause" class="hidden">
+  <nav>
+    <button data-tab="map" class="on">Map</button><button data-tab="stats">Stats</button><button data-tab="brief">Controls</button><button data-tab="settings">Settings</button>
+    <button id="resume">Resume</button>
+  </nav>
+  <div id="tab-map" class="tab"><canvas id="bigmap" width="720" height="720"></canvas><p class="hint">Click the map to set a waypoint. Click again on the pin to clear it.</p></div>
+  <div id="tab-stats" class="tab hidden"></div>
+  <div id="tab-brief" class="tab hidden">
+    <table>
+      <tr><td>Move / drive</td><td>W A S D</td></tr><tr><td>Sprint</td><td>Shift</td></tr><tr><td>Jump / handbrake</td><td>Space</td></tr>
+      <tr><td>Enter / exit vehicle</td><td>F</td></tr><tr><td>Fire</td><td>Left click (aims at cursor)</td></tr><tr><td>Camera</td><td>Right-drag, ← →, wheel to zoom</td></tr>
+      <tr><td>Weapon wheel</td><td>Hold Tab, or press 1–6</td></tr><tr><td>Switch character</td><td>Hold Q, or press 1–3 while the wheel is open</td></tr>
+      <tr><td>Horn / radio</td><td>H / R</td></tr><tr><td>Special ability</td><td>Z</td></tr><tr><td>Pause</td><td>Esc or P</td></tr>
+    </table>
+  </div>
+  <div id="tab-settings" class="tab hidden">
+    <label>Sound effects <input type="range" id="s-sfx" min="0" max="1" step="0.05" value="0.7"></label>
+    <label>Radio volume <input type="range" id="s-music" min="0" max="1" step="0.05" value="0.5"></label>
+    <label>Field of view <input type="range" id="s-fov" min="50" max="95" step="1" value="68"></label>
+    <label>Minimap zoom <input type="range" id="s-zoom" min="80" max="260" step="10" value="150"></label>
+    <label>Shadows <input type="checkbox" id="s-shadow" checked></label>
+    <label>Day length (real seconds / game hour) <input type="range" id="s-day" min="10" max="180" step="5" value="45"></label>
+  </div>
+</section>
+<script type="module" src="main.js"></script>
+</body>
+</html>
