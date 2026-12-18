@@ -1,13 +1,19 @@
 import * as THREE from 'three';
 import { TAU, clamp, lerp, rand, pick, angDiff, ease, CELL, NB, HALF, LANE, BOUND, nodePos, blockC, DIRS, ROAD_NAMES_X, ROAD_NAMES_Z, districtAt } from './util.js';
-import { initEnv, buildCar, buildHuman, animHuman, weaponModel, CAR_TYPES, std } from './models.js';
+import { updateEnv, fx, buildCar, buildHuman, animHuman, weaponModel, CAR_TYPES, std } from './models.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { createWorld } from './world.js';
 import { Sound } from './audio.js';
 
 const $ = (s) => document.querySelector(s);
 const V3 = THREE.Vector3;
 const sound = new Sound();
-const G = { state: 'menu', time: 0, hour: 17.3, ts: 1, tsTarget: 1, paused: false, money: 2500, cur: 0, heat: 0, lastSeen: -99, vehicles: [], peds: [], pickups: [], cops: 0, shake: 0, wheel: null, switching: null, waypoint: null, stats: { kills: 0, distance: 0, cars: 0, cash: 0, wanted: 0 }, set: { fov: 68, zoom: 150, shadow: true, day: 45 }, camYaw: 0.4, camPitch: 0.36, camDist: 6.5, lastMouse: -9, radio: 0, area: '' };
+const G = { state: 'menu', time: 0, hour: 17.3, ts: 1, tsTarget: 1, paused: false, money: 2500, cur: 0, heat: 0, lastSeen: -99, vehicles: [], peds: [], pickups: [], cops: 0, shake: 0, wheel: null, switching: null, waypoint: null, stats: { kills: 0, distance: 0, cars: 0, cash: 0, wanted: 0 }, set: { fov: 68, zoom: 150, shadow: true, day: 45, fx: true }, camYaw: 0.4, camPitch: 0.36, camDist: 6.5, lastMouse: -9, radio: 0, area: '' };
 window.__G = G;
 
 /* ---------------- renderer / scene ---------------- */
@@ -17,13 +23,14 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure
 renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(68, 1, 0.5, 3000);
-scene.fog = new THREE.FogExp2('#9bb8d0', 0.0018);
-function resize() { renderer.setSize(innerWidth, innerHeight, false); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); }
+scene.fog = new THREE.FogExp2('#9bb8d0', 0.0014);
+let composer = null;
+function resize() { renderer.setSize(innerWidth, innerHeight, false); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); if (composer) composer.setSize(innerWidth, innerHeight); }
 addEventListener('resize', resize); resize();
 
 const hemi = new THREE.HemisphereLight('#bcd4ff', '#6b5a48', 0.9); scene.add(hemi);
-const sun = new THREE.DirectionalLight('#fff', 2.5); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
-Object.assign(sun.shadow.camera, { left: -70, right: 70, top: 70, bottom: -70, near: 1, far: 500 }); sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.05;
+const sun = new THREE.DirectionalLight('#fff', 2.5); sun.castShadow = true; sun.shadow.mapSize.set(4096, 4096); sun.shadow.radius = 3;
+Object.assign(sun.shadow.camera, { left: -85, right: 85, top: 85, bottom: -85, near: 1, far: 520 }); sun.shadow.bias = -0.00025; sun.shadow.normalBias = 0.04;
 scene.add(sun, sun.target);
 const flash = new THREE.PointLight('#ffb060', 0, 40); scene.add(flash);
 
@@ -34,13 +41,15 @@ const skyMat = new THREE.ShaderMaterial({
   fragmentShader: `varying vec3 vP; uniform vec3 top,hor,sunDir,sunCol; uniform float night,time;
   float h(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);} float n(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h(i),h(i+vec2(1,0)),f.x),mix(h(i+vec2(0,1)),h(i+vec2(1,1)),f.x),f.y);}
   void main(){ vec3 d=normalize(vP); float y=max(d.y,0.); vec3 c=mix(hor,top,pow(y,.55));
-   float s=max(dot(d,sunDir),0.); c+=sunCol*(pow(s,600.)*3.+pow(s,12.)*.25);
-   if(d.y>0.02){ vec2 uv=d.xz/(d.y+.25)*1.6+time*.01; float cl=smoothstep(.5,.8,n(uv*2.)*.6+n(uv*5.)*.3+n(uv*11.)*.1); c=mix(c,mix(vec3(1.),hor*1.1,.35)*(1.-night*.8),cl*.65*smoothstep(.02,.25,d.y)); }
+   float s=max(dot(d,sunDir),0.); c=mix(c,hor*1.05,pow(1.-y,6.)*.55); c+=sunCol*(pow(s,900.)*14.+pow(s,200.)*.8+pow(s,14.)*.32+pow(s,3.)*.10*(1.-night));
+   if(d.y>0.02){ vec2 uv=d.xz/(d.y+.25)*1.6+time*.01; float cl=smoothstep(.5,.8,n(uv*2.)*.6+n(uv*5.)*.3+n(uv*11.)*.1); vec3 cc=mix(vec3(1.),hor*1.1,.35)*(1.-night*.8); cc+=sunCol*pow(s,5.)*.7*(1.-night); cc*=mix(.78,1.,smoothstep(.5,.8,n(uv*2.+3.)+.1)); c=mix(c,cc,cl*.7*smoothstep(.02,.25,d.y)); }
    if(night>0.3&&d.y>0.){ vec2 q=floor(d.xz/(d.y+.1)*140.); float st=step(.9965,h(q)); c+=st*night*vec3(1.); }
    if(d.y<0.) c=mix(hor,hor*.6,clamp(-d.y*4.,0.,1.));
    gl_FragColor=vec4(c,1.); }`,
 });
-const sky = new THREE.Mesh(new THREE.SphereGeometry(1500, 24, 16), skyMat); sky.renderOrder = -1; scene.add(sky);
+const sky = new THREE.Mesh(new THREE.SphereGeometry(1500, 32, 20), skyMat); sky.renderOrder = -1; sky.userData.noAO = true; scene.add(sky);
+const skyScene = new THREE.Scene(); skyScene.add(new THREE.Mesh(sky.geometry, skyMat));
+let envHour = -99;
 
 const KEYS = [
   [0, '#04060d', '#0b1226', '#7a8cff', 0.35, 0.35, 1], [5, '#0f1a38', '#3a3558', '#ff9a6a', 0.3, 0.4, 0.9], [6.6, '#4a6fa5', '#ffb27a', '#ffb070', 1.4, 0.7, 0.35],
@@ -55,15 +64,17 @@ function applyTime() {
   const mixc = (ia) => { cA.set(a[ia]); cB.set(b[ia]); return tmpC.copy(cA).lerp(cB, t); };
   skyMat.uniforms.top.value.copy(mixc(1)); skyMat.uniforms.hor.value.copy(mixc(2)); scene.fog.color.copy(skyMat.uniforms.hor.value);
   skyMat.uniforms.sunCol.value.copy(mixc(3)); sun.color.copy(skyMat.uniforms.sunCol.value);
-  const si = lerp(a[4], b[4], t); hemi.intensity = lerp(a[5], b[5], t); night = lerp(a[6], b[6], t);
+  const si = lerp(a[4], b[4], t); hemi.intensity = lerp(a[5], b[5], t) * 0.8; night = lerp(a[6], b[6], t);
   hemi.color.copy(skyMat.uniforms.top.value).lerp(new THREE.Color('#fff'), 0.5);
   const ang = (h - 6) / 12 * Math.PI, el = Math.sin(ang), dir = new V3(Math.cos(ang) * 0.8, el, 0.45).normalize();
   const day = el > 0.02; const L = day ? dir : new V3(-dir.x, Math.abs(dir.y) + 0.35, -dir.z).normalize();
   skyMat.uniforms.sunDir.value.copy(day ? dir : new V3(0, -1, 0)); skyMat.uniforms.night.value = night; sun.intensity = day ? si : 0.35;
   sun.position.copy(focus).addScaledVector(L, 220); sun.target.position.copy(focus);
   const e = clamp(night * 1.2, 0, 1);
-  if (world) { for (const m of world.mats) m.emissiveIntensity = e * 0.9; world.lampMat.emissiveIntensity = e * 2; if (world.houseWindows) world.houseWindows[0].material.emissiveIntensity = e * 1.5; }
-  renderer.toneMappingExposure = lerp(1.0, 1.25, night);
+  if (world) { for (const m of world.mats) m.emissiveIntensity = e * 0.8; world.lampMat.emissiveIntensity = e * 4; world.houseGlass.emissiveIntensity = e * 1.6; world.shopGlass.emissiveIntensity = e * 1.2; world.poolMat.opacity = e * 0.85; world.signMat.color.setScalar(0.3 + 0.9 * e); }
+  if (fx.beamMat) fx.beamMat.opacity = e * 0.5;
+  if (Math.abs(h - envHour) > 0.2 && !(G.state === 'menu')) { envHour = h; updateEnv(renderer, scene, skyScene); }
+  renderer.toneMappingExposure = lerp(0.95, 1.3, night);
 }
 const focus = new V3();
 
@@ -107,7 +118,7 @@ const WEAPONS = [
   { id: 'sniper', name: 'Sniper Rifle', dmg: 130, rate: 1.1, range: 260, spread: 0.002, pellets: 1, ammo: 20, max: 50 },
 ];
 const CHARS = [
-  { name: 'Marcus Hale', role: 'The Wheelman', shirt: '#24324a', pants: '#2b2b32', hair: '#1a1209', ability: 'Focus', desc: 'Slows time on foot', color: '#4aa3ff', home: [4, 3, 'e', 'sedan', '#1e3d6b'] },
+  { name: 'Marcus Hale', role: 'The Wheelman', shirt: '#3a5a8a', pants: '#3a3d4a', hair: '#1a1209', ability: 'Focus', desc: 'Slows time on foot', color: '#4aa3ff', home: [4, 3, 'e', 'sedan', '#1e3d6b'] },
   { name: 'Dante Cruz', role: 'The Hustler', shirt: '#d9731a', pants: '#33303a', hair: '#2a1a10', cap: '#1b1b1b', ability: 'Drive', desc: 'Faster, grippier cars', color: '#f2b705', home: [1, 5, 'n', 'sports', '#e0a100'] },
   { name: 'Rex Kowalski', role: 'The Brawler', shirt: '#3f6b3a', pants: '#4a4636', hairStyle: 'bald', beard: true, hair: '#444', ability: 'Rage', desc: 'Take less, hit harder', color: '#e5484d', home: [6, 1, 's', 'pickup', '#6b4f2a'] },
 ];
@@ -685,14 +696,71 @@ function frame() {
     for (const t of tracers) if (t.life > 0 && (t.life -= dt) <= 0) t.l.visible = false;
     world.ferris.rotation.z += dt * 0.08; world.ferris.children.forEach((c) => { if (c.userData.g) c.rotation.z = -world.ferris.rotation.z; });
     if (world.beacon) world.beacon.visible = Math.floor(G.time * 1.2) % 2 === 0;
-    world.sea.position.y = -0.6 + Math.sin(G.time * 0.6) * 0.08; skyMat.uniforms.time.value += rdt;
+    world.sea.position.y = -0.6 + Math.sin(G.time * 0.6) * 0.08; world.waterTex.offset.x += rdt * 0.0035; world.waterTex.offset.y += rdt * 0.0022; world.foam.forEach((f, i) => { f.material.opacity = 0.6 + Math.sin(G.time * 0.8 + i) * 0.2; f.material.map.offset.x += rdt * 0.002; }); skyMat.uniforms.time.value += rdt;
     // waypoint beam
     if (G.waypoint) { world.beam.visible = true; world.beam.position.x = G.waypoint.x; world.beam.position.z = G.waypoint.z; } else world.beam.visible = false;
     applyTime(); sky.position.copy(camera.position);
     if (frameN % 2 === 0) { updateHUD(); drawMinimap(); }
   }
   updateCamera(rdt || 0.016);
-  renderer.render(scene, camera);
+  renderFrame(rdt || 0.016);
+}
+
+/* ---------------- post processing ---------------- */
+const GradeShader = {
+  uniforms: { tDiffuse: { value: null }, time: { value: 0 }, speed: { value: 0 }, night: { value: 0 }, aspect: { value: 1 } },
+  vertexShader: 'varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }',
+  fragmentShader: `varying vec2 vUv; uniform sampler2D tDiffuse; uniform float time,speed,night,aspect;
+  float hash(vec2 p){ return fract(sin(dot(p,vec2(12.9898,78.233))+time)*43758.5453); }
+  void main(){
+    vec2 c=vUv-.5; float r2=dot(c*vec2(aspect,1.),c*vec2(aspect,1.));
+    vec2 ca=c*(.0009+r2*.0042); vec2 dir=normalize(c+1e-4);
+    vec3 col=vec3(0.);
+    // radial speed blur
+    float sb=speed*.06; int N=6; vec3 acc=vec3(0.);
+    for(int i=0;i<6;i++){ float k=float(i)/5.; vec2 o=-c*sb*k; acc+=vec3(texture2D(tDiffuse,vUv+o+ca).r,texture2D(tDiffuse,vUv+o).g,texture2D(tDiffuse,vUv+o-ca).b); }
+    col=acc/6.;
+    // filmic contrast + gentle teal/orange grade
+    float l=dot(col,vec3(.299,.587,.114));
+    col=mix(vec3(l),col,1.08);
+    col=col*col*(3.-2.*col)*.22+col*.78;
+    col=mix(col,col*vec3(1.05,1.0,.93),smoothstep(.45,1.,l)*.6);
+    col=mix(col,col*vec3(.92,1.0,1.08),(1.-smoothstep(0.,.45,l))*.6);
+    col+=vec3(-.004,.002,.008)*night;
+    // vignette + grain
+    col*=1.-smoothstep(.18,.95,r2*1.5)*.5;
+    col+=(hash(vUv*vec2(1920.,1080.))-.5)*.028;
+    gl_FragColor=vec4(col,1.);
+  }`,
+};
+let gtao = null, bloom = null, grade = null;
+function initPost() {
+  const rt = new THREE.WebGLRenderTarget(innerWidth, innerHeight, { type: THREE.HalfFloatType, samples: 4 });
+  composer = new EffectComposer(renderer, rt);
+  composer.addPass(new RenderPass(scene, camera));
+  gtao = new GTAOPass(scene, camera, innerWidth, innerHeight);
+  gtao.output = GTAOPass.OUTPUT.Default;
+  gtao.updateGtaoMaterial({ radius: 1.4, distanceExponent: 1.6, thickness: 1.6, scale: 1.25, samples: 12, distanceFallOff: 1, screenSpaceRadius: false });
+  gtao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 5, radiusExponent: 1, rings: 2, samples: 8 });
+  const baseRender = gtao.render.bind(gtao);
+  const hidden = [];
+  gtao.render = (...a) => {
+    hidden.length = 0;
+    scene.traverse((o) => { if (o.visible && (o.userData.noAO || o.isSprite || o.isPoints || o.isLine || (o.material && o.material.transparent && o.material.blending === THREE.AdditiveBlending))) { hidden.push(o); o.visible = false; } });
+    baseRender(...a); for (const o of hidden) o.visible = true;
+  };
+  composer.addPass(gtao);
+  bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.32, 0.7, 0.88); composer.addPass(bloom);
+  composer.addPass(new OutputPass());
+  grade = new ShaderPass(GradeShader); composer.addPass(grade);
+  composer.setPixelRatio(renderer.getPixelRatio()); composer.setSize(innerWidth, innerHeight);
+}
+function renderFrame(dt) {
+  if (!composer || !G.set.fx) { renderer.render(scene, camera); return; }
+  const u = grade.uniforms; u.time.value = (u.time.value + dt) % 100; u.night.value = night; u.aspect.value = camera.aspect;
+  const car = G.player && G.player.car; u.speed.value += ((car ? clamp((Math.abs(car.speed || 0) - 22) / 34, 0, 1) : 0) - u.speed.value) * Math.min(1, dt * 4);
+  bloom.strength = 0.28 + night * 0.4;
+  composer.render(dt);
 }
 
 /* ---------------- boot ---------------- */
@@ -712,7 +780,6 @@ function placeStart() {
   });
 }
 async function boot() {
-  initEnv(renderer);
   const setP = (f, t) => { $('#ldfill').style.width = Math.round(f * 100) + '%'; $('#ldtext').textContent = t + ' · ' + Math.round(f * 100) + '%'; };
   world = await createWorld(scene, (f, t) => setP(f * 0.85, t));
   mapBase = document.createElement('canvas'); mapBase.width = mapBase.height = 2048; world.drawMapBase(mapBase, 2048);
@@ -724,7 +791,7 @@ async function boot() {
   for (let i = 0; i < 50; i++) { const bi = (Math.random() * NB) | 0, bj = (Math.random() * NB) | 0, n = { bi, bj, sx: pick([-1, 1]), sz: pick([-1, 1]) }, [x, z] = pedNodePos(n); addPickup(pick(['cash', 'cash', 'cash', 'health', 'armor', 'ammo']), x + rand(-3, 3), z + rand(-3, 3)); }
   focus.copy(G.player.pos); camera.position.set(G.player.pos.x, 5, G.player.pos.z - 8); applyTime();
   for (const v of G.vehicles) v.update(0.016);
-  renderer.compile(scene, camera); renderer.render(scene, camera);
+  envHour = -99; applyTime(); initPost(); renderer.compile(scene, camera); renderFrame(0.016);
   setP(1, 'Ready');
   G.ready = true; $('#ldhint').textContent = 'Press Enter to skip the intro'; G.clock = new THREE.Clock();
   if (G.vidDone || G.devSkip) finishLoading();
@@ -753,4 +820,5 @@ $('#bigmap').addEventListener('click', (e) => { const r = e.target.getBoundingCl
 const bind = (id, fn) => $(id).addEventListener('input', (e) => fn(e.target.type === 'checkbox' ? e.target.checked : +e.target.value));
 bind('#s-sfx', (v) => sound.setVol(v, sound.musicVol)); bind('#s-music', (v) => sound.setVol(sound.sfxVol, v));
 bind('#s-fov', (v) => (G.set.fov = v)); bind('#s-zoom', (v) => (G.set.zoom = v)); bind('#s-day', (v) => (G.set.day = v));
+bind('#s-fx', (v) => { G.set.fx = v; });
 bind('#s-shadow', (v) => { G.set.shadow = v; sun.castShadow = v; renderer.shadowMap.needsUpdate = true; scene.traverse((o) => { if (o.material) o.material.needsUpdate = true; }); });
