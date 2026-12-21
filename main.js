@@ -256,6 +256,8 @@ class Vehicle {
     }
     for (const ax of ['x', 'z']) { if (Math.abs(this.pos[ax]) > BOUND) { this.pos[ax] = Math.sign(this.pos[ax]) * BOUND; this[ax === 'x' ? 'vx' : 'vz'] *= -0.3; } }
     // visuals
+    if (this.doorHold > 0) { this.doorHold -= dt; if (this.doorHold <= 0) this.doorTarget = 0; }
+    { const du = this.model.userData; if (du.door) { du.doorA = lerp(du.doorA || 0, this.doorTarget || 0, 1 - Math.exp(-8 * dt)); du.door.rotation.y = -du.doorA * 1.15; } }
     const m = this.model, u = m.userData, acc = (vf - this.lastVf) / Math.max(dt, 1e-3); this.lastVf = vf;
     this.pitch = lerp(this.pitch, clamp(-acc * 0.0025, -0.05, 0.05), 1 - Math.exp(-6 * dt));
     this.roll = lerp(this.roll, clamp(-this.steerA * vf * 0.012 + vl * -0.004, -0.09, 0.09), 1 - Math.exp(-6 * dt));
@@ -453,25 +455,40 @@ function wasted() {
 }
 const hospitalFor = (pos) => { const c = [[-266 + 27, -266 + 27], [266 - 27, -266 + 27], [-266 + 27, 266 - 27], [266 - 27, 266 - 27]]; c.sort((a, b) => Math.hypot(a[0] - pos.x, a[1] - pos.z) - Math.hypot(b[0] - pos.x, b[1] - pos.z)); return c[0]; };
 function nearestVehicle(max) { let b = null, bd = max; const P = G.player.pos; for (const v of G.vehicles) { if (v.dead || v.removed) continue; const d = Math.hypot(v.pos.x - P.x, v.pos.z - P.z) - v.T.W * 0.5; if (d < bd) { bd = d; b = v; } } return b; }
-function toggleVehicle() { G.player.car ? exitVehicle() : enterVehicle(); }
+function toggleVehicle() { if (G.player.enter) return; G.player.car ? exitVehicle() : enterVehicle(); }
 function enterVehicle() {
-  const p = G.player, v = nearestVehicle(4.2); if (!v) return;
+  const p = G.player, v = nearestVehicle(4.2); if (!v || p.enter) return;
   if (v.driver === 'ai') {
     const n = { bi: clamp(Math.floor((v.pos.x + HALF) / CELL), 0, NB - 1), bj: clamp(Math.floor((v.pos.z + HALF) / CELL), 0, NB - 1), sx: 1, sz: 1 };
-    const ped = new Ped(n); ped.pos.set(v.pos.x + Math.cos(v.heading) * 2.4, 0.1, v.pos.z - Math.sin(v.heading) * 2.4); ped.fleeT = 10; ped.threat = p.pos.clone(); G.peds.push(ped);
+    const ped = new Ped(n); ped.pos.set(v.pos.x + Math.cos(v.heading) * 2.4, 0.1, v.pos.z - Math.sin(v.heading) * 2.4); ped.fleeT = 10; ped.threat = p.pos.clone(); ped.stun = 0.7; G.peds.push(ped);
     addHeat(v.isCop ? 30 : 6); G.stats.cars++; notify(v.isCop ? 'Police cruiser stolen' : 'Vehicle taken'); if (v.isCop) v.mode = 'player';
+    v.setDriverVisible(false); sound.crash(4);
   }
-  v.driver = 'player'; v.mode = 'player'; v.ai = null; p.car = v; v.setDriverVisible(true, p.def.shirt); p.human.visible = false; p.vy = 0;
+  v.driver = 'player'; v.mode = 'player'; v.ai = null; v.input = { t: 0, s: 0, hb: true }; v.doorTarget = 1; v.doorHold = 0;
+  p.enter = { v, t: 0, jack: v.stolen !== false };
+}
+function completeEnter() {
+  const p = G.player, v = p.enter.v; p.enter = null;
+  p.car = v; v.setDriverVisible(true, p.def.shirt); p.human.visible = false; p.vy = 0; v.doorHold = 0.5;
   v.model.userData.head.material = std('#c99a78'); G.camDist = 9.5; showVehicleName(v.T.name); sound.setStation(G.radio); sound.playing = true; $('#radio').textContent = ''; flashRadio();
+}
+function updateEnter(dt) {
+  const p = G.player, e = p.enter, v = e.v; e.t += dt;
+  const sx = Math.cos(v.heading), sz = -Math.sin(v.heading), fx = Math.sin(v.heading), fz = Math.cos(v.heading), W2 = v.T.W / 2 + 0.75;
+  const tx = v.pos.x + sx * W2 + fx * 0.15, tz = v.pos.z + sz * W2 + fz * 0.15, k = 1 - Math.exp(-9 * dt);
+  p.pos.x += (tx - p.pos.x) * k; p.pos.z += (tz - p.pos.z) * k; p.pos.y = 0.1;
+  p.heading = Math.atan2(-sx, -sz); p.speed = e.t < 0.25 ? 2.2 : 0; p.vy = 0;
+  if (e.t >= 0.55) completeEnter();
 }
 function exitVehicle(force) {
   const p = G.player, v = p.car; if (!v) return;
   const sp = Math.hypot(v.vx, v.vz); if (sp > 14 && !force) return;
-  p.car = null; v.driver = null; v.mode = 'parked'; v.input = { t: 0, s: 0, hb: true }; v.setDriverVisible(false); v.boost = 1;
+  p.car = null; v.driver = null; v.mode = 'parked'; v.input = { t: 0, s: 0, hb: true }; v.setDriverVisible(false); v.boost = 1; v.doorTarget = force ? 0 : 1; v.doorHold = force ? 0 : 0.95; if (!force) p.exitT = 0.5;
   p.pos.set(v.pos.x + Math.cos(v.heading) * 2.3, 0.1, v.pos.z - Math.sin(v.heading) * 2.3); p.human.visible = true; p.heading = v.heading; G.camDist = 6.5; sound.playing = false; sound.engine(false, 0, 0);
   tp.x = p.pos.x; tp.z = p.pos.z; world.push(tp, 0.4); p.pos.x = tp.x; p.pos.z = tp.z; $('#speedo').style.display = 'none';
 }
 function updatePlayer(dt) {
+  if (G.player.enter) { updateEnter(dt); return; }
   const p = G.player, ax = (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0), az = (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0);
   const locked = G.switching || G.wheel === 'char' || G.dead;
   if (keys.has('ArrowLeft')) G.camYaw += 1.8 * dt; if (keys.has('ArrowRight')) G.camYaw -= 1.8 * dt;
@@ -517,7 +534,7 @@ function fire(p) {
     return;
   }
   if (p.ammo[w.id] <= 0) { if (!G.noAmmoT || G.time - G.noAmmoT > 1) { notify('Out of ammo'); G.noAmmoT = G.time; } return; }
-  p.ammo[w.id]--; updateWeaponHUD(); sound.shot(w.id);
+  p.ammo[w.id]--; updateWeaponHUD(); sound.shot(w.id); p.human.userData.recoil = w.id === 'sniper' || w.id === 'shotgun' ? 1.6 : 1;
   const o = new V3(p.pos.x + Math.sin(p.heading) * 0.7, p.pos.y + 1.35, p.pos.z + Math.cos(p.heading) * 0.7);
   let tgt = aimPoint.clone();
   let bestD = 3; for (const q of G.peds) { if (q.dead) continue; const d = Math.hypot(q.pos.x - aimPoint.x, q.pos.z - aimPoint.z); if (d < bestD) { bestD = d; tgt.set(q.pos.x, 1.2, q.pos.z); } }
@@ -698,7 +715,8 @@ function frame() {
     // other characters idle
     for (const c of G.chars) if (c !== G.player && !c.car) { c.human.position.copy(c.pos); c.human.rotation.y = c.heading; animHuman(c.human, G.time, 0, false, false); }
     // player model
-    const P = G.player; if (!P.car) { P.human.position.copy(P.pos); P.human.rotation.y = P.heading; animHuman(P.human, G.time, P.speed, P.human.userData.armed, false); if (P.punch > 0) { P.punch -= dt; P.human.userData.armR.rotation.x = -1.5; } }
+    const P = G.player; if (!P.car) { P.human.position.copy(P.pos); P.human.rotation.y = P.heading; animHuman(P.human, G.time, P.speed, P.human.userData.armed, false); if (P.punch > 0) { P.punch = Math.max(0, P.punch - dt); const hu = P.human.userData, k = Math.sin((1 - P.punch / 0.25) * Math.PI); hu.armR.rotation.x = -0.3 - 1.5 * k; hu.armR.rotation.z = 0.05 - k * 0.25; hu.torso.rotation.y -= k * 0.7; hu.legL.rotation.x += k * 0.25; }
+      if (P.enter) { const hu = P.human.userData; hu.armR.rotation.x = -1.3; hu.torso.rotation.x = 0.25; } }
     for (const k of G.pickups) {
       if (k.ttl && (k.ttl -= dt) < 0) { scene.remove(k.mesh); k.dead = true; continue; }
       if (k.respawn > 0) { k.respawn -= dt; if (k.respawn <= 0) k.mesh.visible = true; continue; }
@@ -814,7 +832,7 @@ function placeStart() {
   });
 }
 async function boot() {
-  const setP = (f, t) => { $('#ldfill').style.width = Math.round(f * 100) + '%'; $('#ldtext').textContent = t + ' · ' + Math.round(f * 100) + '%'; };
+  const setP = () => {};
   world = await createWorld(scene, (f, t) => setP(f * 0.85, t));
   mapBase = document.createElement('canvas'); mapBase.width = mapBase.height = 2048; world.drawMapBase(mapBase, 2048);
   G.chars = CHARS.map(makeChar); G.cur = 0; G.player = G.chars[0]; setP(0.88, 'Casting characters');
@@ -827,7 +845,7 @@ async function boot() {
   for (const v of G.vehicles) v.update(0.016);
   envHour = -99; applyTime(); initPost(); renderer.compile(scene, camera); renderFrame(0.016);
   setP(1, 'Ready');
-  G.ready = true; $('#ldhint').textContent = 'Press Enter to skip the intro'; G.clock = new THREE.Clock();
+  G.ready = true; G.clock = new THREE.Clock();
   if (G.vidDone || G.devSkip) finishLoading();
 }
 function finishLoading() {
@@ -837,14 +855,17 @@ function finishLoading() {
   setTimeout(() => notify('Hold Q to switch character · F to enter a car'), 1200);
   G.camYaw = G.player.heading; camInit = false;
 }
-$('#start').addEventListener('click', () => {
-  sound.init(); $('#title').classList.add('hidden'); $('#loading').classList.remove('hidden'); G.state = 'loading';
-  const vid = $('#loadvid'); vid.currentTime = 0; vid.volume = 0.9; const pr = vid.play(); if (pr) pr.catch(() => { vid.muted = true; vid.play().catch(() => { G.vidDone = true; if (G.ready) finishLoading(); }); });
-  vid.addEventListener('ended', () => { G.vidDone = true; if (G.ready) finishLoading(); });
-  vid.addEventListener('error', () => { G.vidDone = true; if (G.ready) finishLoading(); });
-  G.devSkip = location.hash === '#dev'; boot();
-});
-if (location.hash === '#dev') setTimeout(() => $('#start').click(), 50);
+{
+  // the loading video plays immediately with nothing else on screen; the game starts when it ends
+  G.state = 'loading';
+  const vid = $('#loadvid'); vid.currentTime = 0; vid.volume = 0.9;
+  const done = () => { G.vidDone = true; if (G.ready) finishLoading(); };
+  vid.addEventListener('ended', done); vid.addEventListener('error', done);
+  const unlock = () => { try { sound.init(); if (sound.ctx && sound.ctx.state === 'suspended') sound.ctx.resume(); } catch (e) {} if (vid.muted && !vid.ended) { vid.muted = false; vid.volume = 0.9; } if (G.state === 'play' || vid.ended) { removeEventListener('pointerdown', unlock); removeEventListener('keydown', unlock); } };
+  addEventListener('pointerdown', unlock); addEventListener('keydown', unlock);
+  const pr = vid.play(); const go = () => { G.devSkip = location.hash === '#dev'; setTimeout(boot, 250); };
+  if (pr) pr.then(go).catch(() => { vid.muted = true; vid.play().then(go).catch(() => { done(); go(); }); }); else go();
+}
 requestAnimationFrame(frame);
 
 /* settings + pause UI */

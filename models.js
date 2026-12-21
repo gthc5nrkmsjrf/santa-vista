@@ -224,7 +224,13 @@ export function buildCar(key, color) {
   const tor = new THREE.Mesh(new THREE.CapsuleGeometry(0.2, 0.28, 4, 10), std('#556')); tor.scale.z = 0.6; tor.position.y = 0.25;
   const hd = new THREE.Mesh(new THREE.SphereGeometry(0.12, 14, 12), std('#c99a78', { roughness: 0.55 })); hd.scale.y = 1.12; hd.position.y = 0.65;
   driver.add(tor, hd); driver.position.set(0.45, gy, gz); tilt.add(driver);
-  root.userData = { tilt, wheels, fronts, wr, bodyMat, tailMat, headMat, driver, torso: tor, head: hd, ...extras, L, W };
+  // driver-side door on a front hinge so it can swing open
+  const door = new THREE.Group(), dlen = L * 0.3, dh1 = Math.max(0.35, g1[1] - floorY - 0.12), dx = W / 2 + 0.045;
+  const dp = new THREE.Mesh(new THREE.BoxGeometry(0.05, dh1, dlen), bodyMat); dp.position.set(0, floorY - 0.02 + dh1 / 2, -dlen / 2); dp.castShadow = true;
+  const dw = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.4, dlen * 0.88), gm); dw.position.set(0, floorY - 0.02 + dh1 + 0.2, -dlen / 2);
+  const dhd = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.03, 0.16), trim); dhd.position.set(0.03, floorY - 0.02 + dh1 * 0.82, -dlen * 0.82);
+  door.add(dp, dw, dhd); door.position.set(dx, 0, cabinMid + dlen * 0.5); tilt.add(door);
+  root.userData = { door, tilt, wheels, fronts, wr, bodyMat, tailMat, headMat, driver, torso: tor, head: hd, ...extras, L, W };
   root.traverse((o) => { if (o.isMesh && o !== cs && !o.userData.noAO) o.castShadow = true; });
   return root;
 }
@@ -315,6 +321,13 @@ export function animHuman(h, t, speed, armed, dead) {
   u.head.rotation.y = -u.torso.rotation.y * 0.6 + Math.sin(t * 0.6 + u.phase) * 0.25 * idle;
   u.head.rotation.z = -u.torso.rotation.z;
   u.head.position.y = 1.8 + u.torso.position.y;
+  // armed stance: square up to target, support hand on the weapon, recoil kick
+  if (armed) {
+    u.torso.rotation.y += 0.28; u.head.rotation.y -= 0.28;
+    u.armL.rotation.x = -1.3 + Math.sin(t * 1.9) * 0.01; u.armL.rotation.z = 0.42;
+    const r = u.recoil || 0; u.recoil = r > 0.01 ? r * 0.82 : 0;
+    u.armR.rotation.x -= r * 0.28; u.armL.rotation.x -= r * 0.22; u.torso.rotation.x -= r * 0.07; u.head.rotation.x += r * 0.05;
+  }
 }
 
 export function weaponModel(id) {
