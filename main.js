@@ -22,7 +22,7 @@ renderer.setPixelRatio(Math.min(devicePixelRatio, 1.25));
 renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.0;
 renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(68, 1, 0.5, 3000);
+const camera = new THREE.PerspectiveCamera(68, 1, 0.5, 1200);
 scene.fog = new THREE.FogExp2('#9bb8d0', 0.0014);
 let composer = null;
 function resize() { renderer.setSize(innerWidth, innerHeight, false); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); if (composer) composer.setSize(innerWidth, innerHeight); }
@@ -211,15 +211,34 @@ class Vehicle {
     let vf = this.vx * f0 + this.vz * f1, vl = this.vx * r0 + this.vz * r1; const inp = this.input; this.life += dt;
     if (this.dead) { vf *= Math.exp(-1.2 * dt); vl *= Math.exp(-2 * dt); }
     else {
-      const mx = T.max * this.boost, ac = T.accel * (this.boost > 1 ? 1.3 : 1);
-      if (inp.t > 0) vf += ac * inp.t * (1 - Math.pow(clamp(vf / mx, 0, 1), 2)) * dt;
-      else if (inp.t < 0) { if (vf > 0.6) vf -= ac * 1.5 * -inp.t * dt; else vf += ac * 0.6 * inp.t * dt * (1 - Math.pow(clamp(-vf / (mx * 0.3), 0, 1), 2)); }
-      else vf *= Math.exp(-0.3 * dt);
-      if (inp.hb) vf *= Math.exp(-1.4 * dt);
-      vl *= Math.exp(-(inp.hb ? 1.1 : T.grip * (this.boost > 1 ? 1.25 : 1)) * dt);
-      const sp = Math.abs(vf), maxS = T.steer / (1 + sp * 0.05);
-      this.steerA = lerp(this.steerA, inp.s * maxS, 1 - Math.exp(-8 * dt));
-      if (sp > 0.3) this.heading -= vf / 2.8 * Math.tan(this.steerA) * dt;
+      const mx = T.max * this.boost, ac = T.accel * (this.boost > 1 ? 1.3 : 1), lat = Math.abs(vl), asp = Math.abs(vf);
+      // traction: slipping rear tyres lose drive force
+      const trac = clamp(1.15 - lat * 0.06, 0.45, 1);
+      // gearbox-like power band: strong launch, falling pull toward top speed
+      const ratio = clamp(vf / mx, 0, 1), gearPos = (ratio * 5) % 1, pull = (1 - Math.pow(ratio, 2.2)) * (0.82 + 0.18 * Math.sin(gearPos * Math.PI));
+      if (inp.t > 0) vf += ac * inp.t * pull * trac * dt;
+      else if (inp.t < 0) { if (vf > 0.6) vf -= ac * 1.6 * -inp.t * dt * (this.abs = clamp(1 - lat * 0.05, 0.5, 1)); else vf += ac * 0.6 * inp.t * dt * (1 - Math.pow(clamp(-vf / (mx * 0.3), 0, 1), 2)); }
+      else vf -= Math.sign(vf) * Math.min(asp, 1.2 * dt + asp * 0.12 * dt);
+      // aero drag and rolling resistance
+      vf -= Math.sign(vf) * (0.0009 * vf * vf + 0.12) * dt * (asp > 0.05 ? 1 : 0);
+      if (inp.hb) vf *= Math.exp(-0.9 * dt);
+      // tyre grip: saturates, then slides (lower grip when sliding); handbrake unloads the rear
+      const baseGrip = T.grip * (this.boost > 1 ? 1.25 : 1) * (1 + asp * 0.004);
+      const slide = lat > 3.2 ? clamp(1 - (lat - 3.2) * 0.07, 0.3, 1) : 1;
+      const gripNow = inp.hb ? 0.55 : baseGrip * slide;
+      vl *= Math.exp(-gripNow * dt);
+      // steering: speed sensitive, self-centering, counter-steer assist while sliding
+      const maxS = T.steer / (1 + asp * 0.055);
+      let sIn = inp.s; if (lat > 2.5 && asp > 5) sIn += clamp(-vl * Math.sign(vf) * 0.03, -0.35, 0.35);
+      this.steerA = lerp(this.steerA, clamp(sIn, -1, 1) * maxS, 1 - Math.exp(-(inp.s === 0 ? 11 : 7) * dt));
+      let yawT = asp > 0.3 ? vf / 2.8 * Math.tan(this.steerA) : 0;
+      // lateral acceleration limit -> understeer; handbrake kicks the tail out
+      const yMax = (7 + baseGrip * 2.4) / Math.max(asp, 3); const over = Math.abs(yawT) > yMax; if (over) yawT = Math.sign(yawT) * yMax;
+      if (inp.hb && asp > 6) yawT *= 1.6;
+      this.yaw = lerp(this.yaw || 0, yawT, 1 - Math.exp(-(over ? 5 : 12) * dt));
+      this.heading -= this.yaw * dt;
+      // oversteer: when yawing faster than velocity direction follows, rear steps out
+      if (asp > 6) vl += -this.yaw * vf * 0.012 * (inp.hb ? 2.2 : 0.6) * dt * 60 * 0.05;
     }
     const nh = this.heading, g0 = Math.sin(nh), g1 = Math.cos(nh);
     this.vx = g0 * vf - g1 * vl; this.vz = g1 * vf + g0 * vl;
@@ -232,7 +251,7 @@ class Vehicle {
       if (hit) {
         this.pos.x += tp.x - ox; this.pos.z += tp.z - oz;
         const vn = this.vx * hit.nx + this.vz * hit.nz;
-        if (vn < 0) { this.vx -= 1.3 * vn * hit.nx; this.vz -= 1.3 * vn * hit.nz; if (-vn > 4) this.damage(-vn * -vn * 3.2, true); if (-vn > 7) { sound.crash(-vn); if (this === G.player.car) G.shake = Math.min(1, G.shake + -vn * 0.05); } }
+        if (vn < 0) { this.yaw = (this.yaw || 0) + clamp((hit.nx * f1 - hit.nz * f0) * vn * 0.06, -1.2, 1.2); this.vx -= 1.3 * vn * hit.nx; this.vz -= 1.3 * vn * hit.nz; if (-vn > 4) this.damage(-vn * -vn * 3.2, true); if (-vn > 7) { sound.crash(-vn); if (this === G.player.car) G.shake = Math.min(1, G.shake + -vn * 0.05); } }
       }
     }
     for (const ax of ['x', 'z']) { if (Math.abs(this.pos[ax]) > BOUND) { this.pos[ax] = Math.sign(this.pos[ax]) * BOUND; this[ax === 'x' ? 'vx' : 'vz'] *= -0.3; } }
@@ -768,6 +787,7 @@ function adapt(dt) {
   if (Math.abs(n - adPR) > 0.01) { adPR = n; renderer.setPixelRatio(n); if (composer) composer.setPixelRatio(n); resize(); }
 }
 function renderFrame(dt) {
+  renderer.shadowMap.autoUpdate = (frameN & 1) === 0 || (G.player && G.player.car && Math.abs(G.player.car.speed) < 3);
   if (dt > 0) adapt(dt);
   if (gtao) gtao.enabled = !!G.set.ao;
   if (!composer || !G.set.fx) { renderer.render(scene, camera); return; }

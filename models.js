@@ -295,14 +295,26 @@ export function buildHuman(o = {}) {
 export function animHuman(h, t, speed, armed, dead) {
   const u = h.userData;
   if (dead) return;
-  const f = 4 + speed * 1.2, sw = Math.sin(t * f) * Math.min(1, speed / 3) * 0.9, mv = Math.min(1, speed / 3);
-  u.legL.rotation.x = sw; u.legR.rotation.x = -sw;
-  u.armL.rotation.x = -sw * 0.8; u.armL.rotation.z = -0.05;
-  u.armR.rotation.x = armed ? -1.45 : sw * 0.8; u.armR.rotation.z = 0.05;
-  u.torso.position.y = Math.abs(Math.sin(t * f)) * 0.03 * mv + Math.sin(t * 1.7 + u.phase) * 0.003;
-  u.torso.rotation.y = Math.sin(t * f) * 0.1 * mv; u.head.rotation.y = -Math.sin(t * f) * 0.05 * mv;
+  const mv = Math.min(1, speed / 2.2), run = Math.min(1, Math.max(0, (speed - 3.2) / 3));
+  const f = 5.2 + speed * 1.15, ph = t * f, s = Math.sin(ph), c = Math.cos(ph);
+  const amp = (0.55 + run * 0.65) * mv, idle = 1 - mv, br = Math.sin(t * 1.9 + u.phase);
+  // legs: stride with eased foot plant and lift
+  u.legL.rotation.x = s * amp; u.legR.rotation.x = -s * amp;
+  u.legL.rotation.z = 0.02 + idle * 0.02 * br; u.legR.rotation.z = -0.02 - idle * 0.02 * br;
+  // arms counter-swing, tighter and bent-looking when running
+  const aS = (0.5 + run * 0.7) * mv;
+  u.armL.rotation.x = -s * aS + idle * 0.04 * br; u.armL.rotation.z = -0.06 - run * 0.1;
+  u.armR.rotation.x = armed ? -1.45 + br * 0.015 : s * aS + idle * 0.04 * br; u.armR.rotation.z = 0.06 + (armed ? 0 : run * 0.1);
+  // torso: lean into the run, counter-rotate against hips, bob twice per stride
+  u.torso.position.y = -Math.abs(c) * 0.035 * mv * (1 + run) + br * 0.004 * idle;
+  u.torso.rotation.x = 0.04 + run * 0.2 + mv * 0.03 + br * 0.004 * idle;
+  u.torso.rotation.y = s * 0.16 * mv * (1 + run * 0.6);
+  u.torso.rotation.z = c * 0.035 * mv;
+  // head stays level, with idle look-around
+  u.head.rotation.x = -u.torso.rotation.x * 0.7;
+  u.head.rotation.y = -u.torso.rotation.y * 0.6 + Math.sin(t * 0.6 + u.phase) * 0.25 * idle;
+  u.head.rotation.z = -u.torso.rotation.z;
   u.head.position.y = 1.8 + u.torso.position.y;
-  u.legL.position.y = 0.92 + (mv ? Math.max(0, Math.sin(t * f)) * 0.0 : 0);
 }
 
 export function weaponModel(id) {
