@@ -13,12 +13,12 @@ import { Sound } from './audio.js';
 const $ = (s) => document.querySelector(s);
 const V3 = THREE.Vector3;
 const sound = new Sound();
-const G = { state: 'menu', time: 0, hour: 17.3, ts: 1, tsTarget: 1, paused: false, money: 2500, cur: 0, heat: 0, lastSeen: -99, vehicles: [], peds: [], pickups: [], cops: 0, shake: 0, wheel: null, switching: null, waypoint: null, stats: { kills: 0, distance: 0, cars: 0, cash: 0, wanted: 0 }, set: { fov: 68, zoom: 150, shadow: true, day: 45, fx: true }, camYaw: 0.4, camPitch: 0.36, camDist: 6.5, lastMouse: -9, radio: 0, area: '' };
+const G = { state: 'menu', time: 0, hour: 17.3, ts: 1, tsTarget: 1, paused: false, money: 2500, cur: 0, heat: 0, lastSeen: -99, vehicles: [], peds: [], pickups: [], cops: 0, shake: 0, wheel: null, switching: null, waypoint: null, stats: { kills: 0, distance: 0, cars: 0, cash: 0, wanted: 0 }, set: { fov: 68, zoom: 150, shadow: true, day: 45, fx: true, ao: false }, camYaw: 0.4, camPitch: 0.36, camDist: 6.5, lastMouse: -9, radio: 0, area: '' };
 window.__G = G;
 
 /* ---------------- renderer / scene ---------------- */
 const renderer = new THREE.WebGLRenderer({ canvas: $('#gl'), antialias: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
+renderer.setPixelRatio(Math.min(devicePixelRatio, 1.25));
 renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.0;
 renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 const scene = new THREE.Scene();
@@ -29,8 +29,8 @@ function resize() { renderer.setSize(innerWidth, innerHeight, false); camera.asp
 addEventListener('resize', resize); resize();
 
 const hemi = new THREE.HemisphereLight('#bcd4ff', '#6b5a48', 0.9); scene.add(hemi);
-const sun = new THREE.DirectionalLight('#fff', 2.5); sun.castShadow = true; sun.shadow.mapSize.set(4096, 4096); sun.shadow.radius = 3;
-Object.assign(sun.shadow.camera, { left: -85, right: 85, top: 85, bottom: -85, near: 1, far: 520 }); sun.shadow.bias = -0.00025; sun.shadow.normalBias = 0.04;
+const sun = new THREE.DirectionalLight('#fff', 2.5); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.radius = 3;
+Object.assign(sun.shadow.camera, { left: -70, right: 70, top: 70, bottom: -70, near: 1, far: 520 }); sun.shadow.bias = -0.00025; sun.shadow.normalBias = 0.04;
 scene.add(sun, sun.target);
 const flash = new THREE.PointLight('#ffb060', 0, 40); scene.add(flash);
 
@@ -735,7 +735,7 @@ const GradeShader = {
 };
 let gtao = null, bloom = null, grade = null;
 function initPost() {
-  const rt = new THREE.WebGLRenderTarget(innerWidth, innerHeight, { type: THREE.HalfFloatType, samples: 4 });
+  const rt = new THREE.WebGLRenderTarget(innerWidth, innerHeight, { type: THREE.HalfFloatType, samples: 2 });
   composer = new EffectComposer(renderer, rt);
   composer.addPass(new RenderPass(scene, camera));
   gtao = new GTAOPass(scene, camera, innerWidth, innerHeight);
@@ -755,7 +755,21 @@ function initPost() {
   grade = new ShaderPass(GradeShader); composer.addPass(grade);
   composer.setPixelRatio(renderer.getPixelRatio()); composer.setSize(innerWidth, innerHeight);
 }
+let adT = 0, adN = 0, adPR = null;
+function adapt(dt) {
+  if (dt <= 0.0161 && adN === 0) { /* warm-up frame */ }
+  adT += dt; adN++;
+  if (adT < 1.2) return;
+  const avg = adT / adN; adT = 0; adN = 0;
+  if (adPR === null) adPR = renderer.getPixelRatio();
+  const cap = Math.min(devicePixelRatio, 1.25);
+  let n = adPR;
+  if (avg > 0.028) n = Math.max(0.5, adPR - 0.15); else if (avg < 0.018) n = Math.min(cap, adPR + 0.1);
+  if (Math.abs(n - adPR) > 0.01) { adPR = n; renderer.setPixelRatio(n); if (composer) composer.setPixelRatio(n); resize(); }
+}
 function renderFrame(dt) {
+  if (dt > 0) adapt(dt);
+  if (gtao) gtao.enabled = !!G.set.ao;
   if (!composer || !G.set.fx) { renderer.render(scene, camera); return; }
   const u = grade.uniforms; u.time.value = (u.time.value + dt) % 100; u.night.value = night; u.aspect.value = camera.aspect;
   const car = G.player && G.player.car; u.speed.value += ((car ? clamp((Math.abs(car.speed || 0) - 22) / 34, 0, 1) : 0) - u.speed.value) * Math.min(1, dt * 4);
@@ -820,5 +834,6 @@ $('#bigmap').addEventListener('click', (e) => { const r = e.target.getBoundingCl
 const bind = (id, fn) => $(id).addEventListener('input', (e) => fn(e.target.type === 'checkbox' ? e.target.checked : +e.target.value));
 bind('#s-sfx', (v) => sound.setVol(v, sound.musicVol)); bind('#s-music', (v) => sound.setVol(sound.sfxVol, v));
 bind('#s-fov', (v) => (G.set.fov = v)); bind('#s-zoom', (v) => (G.set.zoom = v)); bind('#s-day', (v) => (G.set.day = v));
+bind('#s-ao', (v) => { G.set.ao = v; });
 bind('#s-fx', (v) => { G.set.fx = v; });
 bind('#s-shadow', (v) => { G.set.shadow = v; sun.castShadow = v; renderer.shadowMap.needsUpdate = true; scene.traverse((o) => { if (o.material) o.material.needsUpdate = true; }); });
